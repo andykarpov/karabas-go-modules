@@ -38,7 +38,11 @@
    the audio peaks of audio_peaks.v), DEBUG_ADDR / DEBUG_DATA; kg_l2_aux keeps them for the mcu.
  - RPC (ENABLE_RPC): the mailbox of kg_l2_rpc for the calls of the core (its CPU) to the
    firmware and the events back (RPC_A / RPC_WE / RPC_WD / RPC_RD, the map in kg_l2_rpc.v).
- - CAPS bits 0 (IMG), 5 (RTC), 6 (AUX), 10 (RPC) are set from ENABLE_IMG / _RTC / _AUX / _RPC.
+ - HDD (ENABLE_HDD): the IDE drive of the MiST scheme (kg_l2_hdd, target 09): the hdd_* signals
+   of ide.v / cdda_fifo.v of Minimig (HDD_*), the firmware runs the ATA commands on the image;
+   HDD_CE is the clock enable of their registers (clk7_en); CAPS bit 11.
+ - CAPS bits 0 (IMG), 5 (RTC), 6 (AUX), 10 (RPC), 11 (HDD) are set from ENABLE_IMG / _RTC / _AUX /
+   _RPC / _HDD.
  - IMG (ENABLE_IMG): the file mounter of kg_l2_img as the sector interface of img_sdc (SDC_*,
    the drives of the cores as they are), IMG_WP, IMG_PHYS, IMG_FLUSH, FDD_CHNG; CAPS bit 0 says
    so to the mcu (bit 2: write protected images are answered). BK_*: the events of kg_bk_ram
@@ -65,6 +69,7 @@ module kg_mcu2 #(
 	parameter ENABLE_AUX = 0,     // AUX (target 07): MATRIX_CMD, DEBUG_*
 	parameter ENABLE_RPC = 0,     // RPC (target 08): RPC_* (caps bit 10)
 	parameter [15:0] RPC_SERVICES = 16'h0000, // the services of the firmware the core uses
+	parameter ENABLE_HDD = 0,     // HDD (target 09): HDD_* (caps bit 11)
 	parameter PORT_OUT_AW = 5,    // the fifos of each port: 2^AW bytes
 	parameter PORT_IN_AW = 5,
 	parameter IMG_OUT_LATENCY = 3, // kg_l2_img: clocks from SDC_BYTE_ADDR to SDC_BYTE_OUT_DATA
@@ -207,7 +212,20 @@ module kg_mcu2 #(
 	input wire RPC_WE,
 	input wire [7:0] RPC_WD,
 	output wire [7:0] RPC_RD,
+	// hdd (ENABLE_HDD): ide.v / cdda_fifo.v of Minimig (kg_l2_hdd)
+	input wire HDD_CE,
+	input wire HDD_CMD_REQ,
+	input wire HDD_DAT_REQ,
+	input wire HDD_CDDA_REQ,
+	input wire [15:0] HDD_DATA_IN,
 	/* verilator lint_on UNUSEDSIGNAL */
+	output wire [2:0] HDD_ADDR,
+	output wire [15:0] HDD_DATA_OUT,
+	output wire HDD_WR,
+	output wire HDD_STATUS_WR,
+	output wire HDD_DATA_WR,
+	output wire HDD_DATA_RD,
+	output wire HDD_CDDA_WR,
 	output wire [7:0] RTC_DO,
 
 	// ft812, sd2
@@ -231,7 +249,7 @@ wire [7:0] tgt, cmd, d;
 wire [9:0] n, rq_m;
 wire spi_miso, spi_sel;
 wire [15:0] irq;
-wire [7:0] q_sys, q_hid, q_load, q_img, q_port, q_rtc, q_aux, q_rpc;
+wire [7:0] q_sys, q_hid, q_load, q_img, q_port, q_rtc, q_aux, q_rpc, q_hdd;
 
 /* verilator lint_off UNUSEDSIGNAL */
 wire start_u = start; // only kg_l2_img looks at it
@@ -241,7 +259,7 @@ kg_l2_link #(.CS_FILTER(CS_FILTER)) u_link(
 	.clk(CLK),
 	.sck(MCU_SCK), .mosi(MCU_MOSI), .miso(spi_miso), .miso_en(spi_sel), .cs_n(MCU_SS),
 	.stb(stb), .start(start), .tgt(tgt), .cmd(cmd), .n(n), .d(d), .rq(rq), .rq_m(rq_m),
-	.q(tgt == 8'h00 ? q_sys : tgt == 8'h01 ? q_hid : tgt == 8'h03 ? q_img : tgt == 8'h04 ? q_load : tgt == 8'h05 ? q_port : tgt == 8'h06 ? q_rtc : tgt == 8'h07 ? q_aux : tgt == 8'h08 ? q_rpc : 8'h00), // OSD answers nothing
+	.q(tgt == 8'h00 ? q_sys : tgt == 8'h01 ? q_hid : tgt == 8'h03 ? q_img : tgt == 8'h04 ? q_load : tgt == 8'h05 ? q_port : tgt == 8'h06 ? q_rtc : tgt == 8'h07 ? q_aux : tgt == 8'h08 ? q_rpc : tgt == 8'h09 ? q_hdd : 8'h00), // OSD answers nothing
 	.irq(irq), .int_out(MCU_INT)
 );
 
@@ -271,10 +289,10 @@ endgenerate
 
 // ---------------- targets ----------------
 
-wire irq_sys, irq_hid, irq_img, irq_port, irq_rtc, irq_aux, irq_rpc;
-assign irq = { 7'd0, irq_rpc, irq_aux, irq_rtc, irq_port, 1'b0, irq_img, 1'b0, irq_hid, irq_sys };
+wire irq_sys, irq_hid, irq_img, irq_port, irq_rtc, irq_aux, irq_rpc, irq_hdd;
+assign irq = { 6'd0, irq_hdd, irq_rpc, irq_aux, irq_rtc, irq_port, 1'b0, irq_img, 1'b0, irq_hid, irq_sys };
 localparam [15:0] CAPS_ALL = CAPS | (ENABLE_IMG ? 16'h0001 : 16'h0000) | (ENABLE_RPC ? 16'h0400 : 16'h0000) | (ENABLE_RTC ? 16'h0020 : 16'h0000) |
-	(ENABLE_AUX ? 16'h0040 : 16'h0000);
+	(ENABLE_AUX ? 16'h0040 : 16'h0000) | (ENABLE_HDD ? 16'h0800 : 16'h0000);
 
 kg_l2_sys #(.CAPS(CAPS_ALL), .PORTS({ 4'd0, ENABLE_PORTS }), .OSD_W8(ENABLE_OSD ? 8'd32 : 8'd0), .OSD_H8(ENABLE_OSD ? 8'd16 : 8'd0)) u_sys(
 	.clk(CLK), .reset(~N_RESET),
@@ -431,6 +449,28 @@ generate
 		assign q_rpc = 8'h00;
 		assign irq_rpc = 1'b0;
 		assign RPC_RD = 8'h00;
+	end
+	if (ENABLE_HDD) begin : kg_mcu2_hdd_on
+		kg_l2_hdd u_hdd(
+			.clk(CLK), .reset(~N_RESET),
+			.sel(tgt == 8'h09), .stb(stb), .cmd(cmd), .n(n), .d(d), .rq(rq), .rq_m(rq_m),
+			.q(q_hdd), .irq(irq_hdd),
+			.ce(HDD_CE), .hdd_cmd_req(HDD_CMD_REQ), .hdd_dat_req(HDD_DAT_REQ),
+			.hdd_cdda_req(HDD_CDDA_REQ), .hdd_addr(HDD_ADDR), .hdd_data_out(HDD_DATA_OUT),
+			.hdd_data_in(HDD_DATA_IN), .hdd_wr(HDD_WR), .hdd_status_wr(HDD_STATUS_WR),
+			.hdd_data_wr(HDD_DATA_WR), .hdd_data_rd(HDD_DATA_RD), .hdd_cdda_wr(HDD_CDDA_WR)
+		);
+	end
+	else begin : kg_mcu2_hdd_off
+		assign q_hdd = 8'h00;
+		assign irq_hdd = 1'b0;
+		assign HDD_ADDR = 3'd0;
+		assign HDD_DATA_OUT = 16'd0;
+		assign HDD_WR = 1'b0;
+		assign HDD_STATUS_WR = 1'b0;
+		assign HDD_DATA_WR = 1'b0;
+		assign HDD_DATA_RD = 1'b0;
+		assign HDD_CDDA_WR = 1'b0;
 	end
 endgenerate
 
