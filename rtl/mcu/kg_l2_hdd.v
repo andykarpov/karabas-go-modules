@@ -67,7 +67,9 @@ module kg_l2_hdd #(
 );
 
 reg enabled = 1'b0;
+/* verilator lint_off UNUSEDSIGNAL */ // kept for a later protocol change, no use yet
 reg [7:0] fw_ver = 8'd0;
+/* verilator lint_on UNUSEDSIGNAL */
 
 assign irq = enabled & (hdd_cmd_req | hdd_dat_req);
 
@@ -87,7 +89,9 @@ reg [9:0] rd_cnt = 10'd0;     // DATA_RD: the words to take
 // the address: a pending register write, else the register a TF_RD answers now, else 0 (the
 // fifo for DATA_RD)
 wire rd_tf = sel && cmd == 8'h03;
+/* verilator lint_off UNUSEDSIGNAL */ // only the register index bits [3:1] are used
 wire [9:0] rq_w = rq_m - 10'd1;   // TF_RD: positions 1, 2 = register 0; 3, 4 = register 1; ...
+/* verilator lint_on UNUSEDSIGNAL */
 always @(*) begin
 	if (p_wr)
 		hdd_addr = wr_addr;
