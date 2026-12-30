@@ -203,3 +203,36 @@ assign tx_clk_p = 1'b0;
 assign tx_d_n = 3'b000;
 assign tx_d_p = 3'b000;
 endmodule
+
+module OSERDES2 #(
+	parameter BYPASS_GCLK_FF = "FALSE",
+	parameter DATA_RATE_OQ = "DDR",
+	parameter DATA_RATE_OT = "DDR",
+	parameter integer DATA_WIDTH = 2,
+	parameter OUTPUT_MODE = "SINGLE_ENDED",
+	parameter SERDES_MODE = "NONE",
+	parameter integer TRAIN_PATTERN = 0
+) (
+	output wire OQ, output wire SHIFTOUT1, output wire SHIFTOUT2, output wire SHIFTOUT3, output wire SHIFTOUT4,
+	output wire TQ,
+	input wire CLK0, input wire CLK1, input wire CLKDIV, input wire D1, input wire D2, input wire D3, input wire D4,
+	input wire IOCE, input wire OCE, input wire RST,
+	input wire SHIFTIN1, input wire SHIFTIN2, input wire SHIFTIN3, input wire SHIFTIN4,
+	input wire T1, input wire T2, input wire T3, input wire T4, input wire TCE, input wire TRAIN
+);
+assign { OQ, SHIFTOUT1, SHIFTOUT2, SHIFTOUT3, SHIFTOUT4, TQ } = 6'd0;
+endmodule
+
+module BUFPLL #(
+	parameter integer DIVIDE = 1,
+	parameter ENABLE_SYNC = "TRUE"
+) (
+	output wire IOCLK, output wire LOCK, output wire SERDESSTROBE,
+	input wire GCLK, input wire LOCKED, input wire PLLIN
+);
+assign { IOCLK, LOCK, SERDESSTROBE } = 3'd0;
+endmodule
+
+module OBUFTDS (output wire O, output wire OB, input wire I, input wire T);
+assign { O, OB } = 2'd0;
+endmodule
