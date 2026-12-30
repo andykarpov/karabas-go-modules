@@ -5,7 +5,7 @@
  blanking, random pixels, audio samples at 48 kHz; DVI (audio_en = 0) for the first frame, then HDMI
  with its data islands. The serial outputs (ODDR2 / OBUFDS models below) are taken on both edges of the
  serial clock: every data channel of OUTPUT_REG = 1 must be the one of OUTPUT_REG = 0 one pixel (10 bits)
- later, the clock channel the same.
+ later, the clock channel the same. With -DINVERT the second has INVERT_ALL = 1 too: all four inverted.
 */
 module tb_hdmi_tx_outreg;
 
@@ -67,7 +67,11 @@ task take;
 		if (n > 400 && !reset) begin
 			checked = checked + 1;
 			if (d0p != 3'b000) ones = ones + 1;
+`ifdef INVERT
+			if ({c1p, d1p} !== ~{h[0][3], h[10][2:0]}) begin
+`else
 			if ({c1p, d1p} !== {h[0][3], h[10][2:0]}) begin
+`endif
 				errors = errors + 1;
 				if (errors <= 10)
 					$display("tb_hdmi_tx_outreg: bit %0d: clk %b data %b, expected clk %b data %b (frame %0d)",
