@@ -66,6 +66,8 @@ module kg_mcu2 #(
 	parameter RTC_SKIP_0D = 1,
 	parameter RTC_SEND_LIMIT = 256,
 	parameter RTC_COALESCE = 0,   // kg_l2_rtc COALESCE
+	parameter RTC_FIFO_AW = 3,    // kg_l2_rtc FIFO_AW: 2^n writes of the core wait for the mcu
+	parameter RTC_WR_EDGE = 0,    // kg_l2_rtc WR_EDGE: 1 = a write of the core may last several clocks
 	parameter ENABLE_AUX = 0,     // AUX (target 07): MATRIX_CMD, DEBUG_*
 	parameter ENABLE_RPC = 0,     // RPC (target 08): RPC_* (caps bit 10)
 	parameter [15:0] RPC_SERVICES = 16'h0000, // the services of the firmware the core uses
@@ -413,7 +415,7 @@ assign irq_port = |irq_ports;
 
 generate
 	if (ENABLE_RTC) begin : kg_mcu2_rtc_on
-		kg_l2_rtc #(.SKIP_0D(RTC_SKIP_0D), .SEND_LIMIT(RTC_SEND_LIMIT), .COALESCE(RTC_COALESCE)) u_rtc(
+		kg_l2_rtc #(.SKIP_0D(RTC_SKIP_0D), .SEND_LIMIT(RTC_SEND_LIMIT), .COALESCE(RTC_COALESCE), .FIFO_AW(RTC_FIFO_AW), .WR_EDGE(RTC_WR_EDGE)) u_rtc(
 			.clk(CLK),
 			.sel(tgt == 8'h06), .stb(stb), .cmd(cmd), .n(n), .d(d), .rq(rq), .rq_m(rq_m),
 			.q(q_rtc), .irq(irq_rtc), .busy(BUSY),
