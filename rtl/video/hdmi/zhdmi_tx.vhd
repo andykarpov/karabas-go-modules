@@ -41,7 +41,10 @@ entity hdmi_tx is
 		-- karabas: the ECC of the data island encoder one clock later (its ECC_LAG): the bit mux and two ECC
 		-- steps in one clock missed 65 MHz (agon 1024x768 on Mini G, -1.6 ns). No change of the outputs or of
 		-- the latency.
-		ISLAND_REG : integer range 0 to 1 := 0
+		ISLAND_REG : integer range 0 to 1 := 0;
+		-- karabas: 1: p and n are swapped on all four pairs (the HDMI socket of the Karabas Notebook):
+		-- INVERTED_TX "1111" as an integer, so that Verilog can set it.
+		INVERT_ALL : integer range 0 to 1 := 0
 	);
 	port (
 		clk      : in std_logic;	-- pixel clock
@@ -70,10 +73,20 @@ architecture rtl of hdmi_tx is
 	type tmds_d_t is array(0 to 2) of std_logic_vector(9 downto 0);
 	signal tmds_d : tmds_d_t;
 	signal dvi_d : tmds_d_t;
+	signal dvi_i : tmds_d_t;   -- dvi_d, inverted or not
 	signal enc_d  : tmds_d_t;
 	signal tmds_div_mux_d : tmds_d_t;
 	signal ser_d : tmds_d_t;   -- the words into the serializers, registered or not (OUTPUT_REG)
 	signal clk_d  : std_logic_vector(9 downto 0);
+
+	-- the inversion of a channel, all 10 bits of its word
+	function inv_word(ch : integer) return std_logic_vector is
+	begin
+		if INVERTED_TX(ch) = '1' or INVERT_ALL = 1 then
+			return "1111111111";
+		end if;
+		return "0000000000";
+	end function;
 
 	signal data : std_logic_vector(23 downto 0);
 	
@@ -107,14 +120,16 @@ begin
 		de_i <= de;
 	end generate;
 
-	tmds_d(0) <= enc_d(0) when INVERTED_TX(0) = '0' else not enc_d(0);
-	tmds_d(1) <= enc_d(1) when INVERTED_TX(1) = '0' else not enc_d(1);
-	tmds_d(2) <= enc_d(2) when INVERTED_TX(2) = '0' else not enc_d(2);
-	clk_d <= "1111100000" when INVERTED_TX(3) = '0' else "0000011111";
+	-- karabas: the DVI words are inverted too (only the HDMI ones were)
+	inv: for i in 0 to 2 generate
+		tmds_d(i) <= enc_d(i) xor inv_word(i);
+		dvi_i(i) <= dvi_d(i) xor inv_word(i);
+	end generate;
+	clk_d <= "1111100000" xor inv_word(3);
 	
-	tmds_div_mux_d(0) <= tmds_d(0) when audio_en = '1' else dvi_d(0);
-	tmds_div_mux_d(1) <= tmds_d(1) when audio_en = '1' else dvi_d(1);
-	tmds_div_mux_d(2) <= tmds_d(2) when audio_en = '1' else dvi_d(2);
+	tmds_div_mux_d(0) <= tmds_d(0) when audio_en = '1' else dvi_i(0);
+	tmds_div_mux_d(1) <= tmds_d(1) when audio_en = '1' else dvi_i(1);
+	tmds_div_mux_d(2) <= tmds_d(2) when audio_en = '1' else dvi_i(2);
 
 	out_reg: if OUTPUT_REG = 1 generate
 		process(clk)

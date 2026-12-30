@@ -7,7 +7,8 @@
 # - tb_eq_island_encoder: the island encoder of zhdmi against its original (ref/), behavioural ghdl;
 # - tb_hdmi_tx_outreg: hdmi_tx with OUTPUT_REG = 1 against OUTPUT_REG = 0, the serial outputs one pixel
 #   later; hdmi_tx as ghdl --synth netlists (dvi.vhd is VHDL-2008 and zhdmi_packet_gen.vhd VHDL-93,
-#   so the copy of zhdmi_tx.vhd takes dvi as a component and dvi is a netlist of its own).
+#   so the copy of zhdmi_tx.vhd takes dvi as a component and dvi is a netlist of its own);
+#   the same against INVERT_ALL = 1: every serial bit inverted, in DVI and in HDMI.
 # Each prints "<tb>: 0 errors".
 set -e
 cd "$(dirname "$0")"
@@ -15,9 +16,9 @@ M=$(cd ../.. && pwd)
 mkdir -p ../build/hdmi
 cd ../build/hdmi
 
-result() {
-	grep -E "ERROR|$1:" $1.log | head -30
-	grep -q "$1: 0 errors" $1.log
+result() {   # the testbench, its log if not of the same name
+	grep -E "ERROR|$1:" ${2:-$1}.log | head -30
+	grep -q "$1: 0 errors" ${2:-$1}.log
 }
 IV="iverilog -g2001 -Wall -Wno-timescale -Wno-implicit-dimensions -I $M/sim/eq"
 
@@ -68,18 +69,20 @@ assert n1 == 1 and n2 == 1, "zhdmi_tx.vhd changed: update run_hdmi_sim.sh"
 open(sys.argv[2], "w").write(s)
 PY
 ghdl -a --std=93c --workdir=w93 --work=unisim "$M/sim/lint/unisim_stubs.vhd"
-for R in 0 1; do
-	ghdl --synth --std=93c --ieee=synopsys --workdir=w93 -Pw93 --out=verilog -gSAMPLE_FREQ=48000 -gOUTPUT_REG=$R \
+for V in "0 0" "1 0" "1 1"; do
+	set -- $V; R=$1; I=$2; [ "$I" = 1 ] && N=inv || N=or$R
+	ghdl --synth --std=93c --ieee=synopsys --workdir=w93 -Pw93 --out=verilog -gSAMPLE_FREQ=48000 -gOUTPUT_REG=$R -gINVERT_ALL=$I \
 		"$H/zhdmi_tmds_encoder.vhd" "$H/zhdmi_tmds_serializer_spartan6.vhd" "$H/zhdmi_audio_packetizer.vhd" \
 		"$H/zhdmi_island_encoder.vhd" "$H/zhdmi_packet_gen.vhd" "$H/zhdmi_signaling.vhd" zhdmi_tx_sim.vhd \
-		-e hdmi_tx > hdmi_tx_or$R.v 2> ghdl_or$R.log || { cat ghdl_or$R.log; exit 1; }
+		-e hdmi_tx > hdmi_tx_$N.v 2> ghdl_$N.log || { cat ghdl_$N.log; exit 1; }
 done
-python3 - hdmi_tx_or1.v <<'PY'
+python3 - hdmi_tx_or1.v hdmi_tx_inv.v <<'PY'
 import re, sys
-s = open(sys.argv[1]).read()
-for m in re.findall(r"^module (\w+)", s, re.M):
-	s = re.sub(r"\b%s\b" % m, m + "_r1", s)
-open(sys.argv[1], "w").write(s)
+for f in sys.argv[1:]:
+	s = open(f).read()
+	for m in re.findall(r"^module (\w+)", s, re.M):
+		s = re.sub(r"\b%s\b" % m, m + "_r1", s)
+	open(f, "w").write(s)
 PY
 ghdl --synth --std=08 --ieee=synopsys --workdir=w08 --out=verilog "$H/dvi_encoder.vhd" "$H/dvi.vhd" -e dvi \
 	> dvi_vhdl.v 2> ghdl_dvi.log || { cat ghdl_dvi.log; exit 1; }
@@ -87,3 +90,7 @@ iverilog -g2005 -o tb_hdmi_tx_outreg.vvp "$M/sim/hdmi/tb_hdmi_tx_outreg.v" hdmi_
 	2> iverilog_or.log || { cat iverilog_or.log; exit 1; }
 vvp -n tb_hdmi_tx_outreg.vvp > tb_hdmi_tx_outreg.log
 result tb_hdmi_tx_outreg
+iverilog -g2005 -DINVERT -o tb_hdmi_tx_invert.vvp "$M/sim/hdmi/tb_hdmi_tx_outreg.v" hdmi_tx_or0.v hdmi_tx_inv.v dvi_vhdl.v \
+	2> iverilog_inv.log || { cat iverilog_inv.log; exit 1; }
+vvp -n tb_hdmi_tx_invert.vvp > tb_hdmi_tx_invert.log
+result tb_hdmi_tx_outreg tb_hdmi_tx_invert
