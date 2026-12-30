@@ -22,6 +22,8 @@ jobs:
         run: sim/ctl/run_ctl_sim.sh
       - name: HDMI with the FT812
         run: sim/hdmi/run_hdmi_sim.sh
+      - name: The panel of the Notebook
+        run: sim/video/run_panel_sim.sh
       - name: kg_mcu
         run: sim/mcu/run_kg_mcu_sim.sh
       - name: kg_mcu2 (link v2)
