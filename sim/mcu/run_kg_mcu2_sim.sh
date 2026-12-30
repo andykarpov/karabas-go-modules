@@ -62,6 +62,12 @@ vvp -n tb_kg_l2_rtc_coalesce.vvp > tb_kg_l2_rtc_coalesce.log
 grep -E "ERROR|tb_kg_l2_rtc_coalesce:" tb_kg_l2_rtc_coalesce.log | sed "s/^/kg_l2_rtc_coalesce: /"
 grep -q "tb_kg_l2_rtc_coalesce: 0 errors" tb_kg_l2_rtc_coalesce.log
 
+# RTC with a deep fifo and long write strobes: the NVRAM save of the tsconf BIOS (57 registers), a full fifo
+iverilog -g2001 -Wall -Wno-timescale -o tb_kg_l2_rtc_burst.vvp "$M/sim/mcu/tb_kg_l2_rtc_burst.v" $K 2>&1 | grep -v -e 'warning: Port' -e 'warning: .* implicitly' || true
+vvp -n tb_kg_l2_rtc_burst.vvp > tb_kg_l2_rtc_burst.log
+grep -E "ERROR|tb_kg_l2_rtc_burst:" tb_kg_l2_rtc_burst.log | sed "s/^/kg_l2_rtc_burst: /"
+grep -q "tb_kg_l2_rtc_burst: 0 errors" tb_kg_l2_rtc_burst.log
+
 # the bitmap OSD: kg_mcu2 target 02 + kg_l2_osd_overlay over an 800 x 600 picture (about a minute)
 iverilog -g2001 -Wall -Wno-timescale -o tb_kg_l2_osd.vvp "$M/sim/video/tb_kg_l2_osd.v" $K \
 	"$M/rtl/video/osd/kg_l2_osd_overlay.v" 2>&1 | grep -v -e 'warning: Port' -e 'warning: .* implicitly' || true

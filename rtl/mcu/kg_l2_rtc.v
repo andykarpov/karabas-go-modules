@@ -11,7 +11,7 @@
    01 SET  first register, values: register first + k = value k (the whole set at the start, the
            time registers in one packet every 500 ms)
    02 GET  Z, count, (register, value) x count: the registers the CPU of the core wrote, a fifo
-           of 8; irq while one waits. Not register C, nor D with SKIP_0D (MC146818: flags), nor
+           of 8 (FIFO_AW); irq while one waits. Not register C, nor D with SKIP_0D (MC146818: flags), nor
            from SEND_LIMIT up (tsconf: F0, its own registers there)
 
  A write of the core (rtc_cs and !rtc_wr_n for one clock) is not taken while busy (the mcu sets
@@ -30,12 +30,21 @@
  Sprinter keeps B in BCD). For a
  core that writes many registers in a burst (the SETUP of Sprinter: ~150 writes in a millisecond);
  costs two bitmaps of SEND_LIMIT bits, a SEND_LIMIT x 8 distributed RAM and the scanner.
+
+ FIFO_AW (default 3): the fifo holds 2^FIFO_AW writes; above 3 it is a block RAM (a RAMB8 up to 8,
+ hardly any LUTs). For a core that writes a burst of registers without COALESCE: the BIOS of tsconf
+ saves its 57 NVRAM cells in 0.4..1.5 ms, the mcu needs up to 5 ms a cell (its EEPROM). A GET
+ still gives 8 at most.
+ WR_EDGE = 1 (default 0): rtc_cs and !rtc_wr_n may last several clocks, the first one is the write
+ (tsconf: a clock of the Z80, 2..8 clocks here; each of them took a place in the fifo).
 */
 
 module kg_l2_rtc #(
 	parameter SKIP_0D = 1,
 	parameter SEND_LIMIT = 256,
-	parameter COALESCE = 0
+	parameter COALESCE = 0,
+	parameter FIFO_AW = 3,
+	parameter WR_EDGE = 0
 ) (
 	input wire clk,
 
@@ -57,7 +66,11 @@ module kg_l2_rtc #(
 	input wire rtc_wr_n
 );
 
-wire host_wr = rtc_cs && !rtc_wr_n && !busy;
+wire wr_level = rtc_cs && !rtc_wr_n;
+reg wr_level_r = 1'b0;
+always @(posedge clk)
+	wr_level_r <= wr_level;
+wire host_wr = wr_level && !(WR_EDGE != 0 && wr_level_r) && !busy;
 localparam [8:0] LIMIT = SEND_LIMIT;
 wire host_send = host_wr && rtc_a != 8'h0C && !(SKIP_0D && rtc_a == 8'h0D) && { 1'b0, rtc_a } < LIMIT;
 
@@ -100,13 +113,15 @@ kg_sdpram #(.DW(8), .AW(8)) u_ram(
 
 // ---------------- GET: the writes of the core ----------------
 
-reg [15:0] fifo [0:7];
-reg [2:0] wp = 3'd0, rp = 3'd0;
-reg [3:0] cnt = 4'd0;
+localparam [FIFO_AW:0] DEPTH = 1 << FIFO_AW;
+reg [FIFO_AW-1:0] wp = {FIFO_AW{1'b0}}, rp = {FIFO_AW{1'b0}};
+reg [FIFO_AW:0] cnt = {(FIFO_AW + 1){1'b0}};
+wire full = cnt == DEPTH;
+wire [3:0] cnt8 = cnt > 8 ? 4'd8 : cnt[3:0];   // the count a GET gives
 reg [7:0] snap = 8'd0;   // the count of the GET packet
-assign irq = cnt != 4'd0;
+assign irq = cnt != 0;
 
-wire [15:0] head = fifo[rp];
+wire [15:0] head;
 wire push;
 wire [15:0] push_d;
 wire set_hold;   // COALESCE: the register of a SET byte is the core's until the mcu has it
@@ -119,7 +134,7 @@ always @(*) begin
 	q = 8'h00;
 	if (get_cmd) begin
 		if (rq_m == 10'd1)
-			q = { 4'd0, cnt };
+			q = { 4'd0, cnt8 };
 		else if (get_data)
 			q = rq_m[0] ? head[7:0] : head[15:8];
 	end
@@ -147,7 +162,7 @@ generate
 		wire [AW-1:0] host_i = rtc_a8[AW-1:0];
 		// the scanner takes ptr when it is dirty, not in the fifo, the fifo has room, and the core
 		// does not write it in this clock (that write sets dirty again, its value is taken later)
-		wire take = dirty[ptr] && !queued[ptr] && cnt != 4'd8 && !(host_send && host_i == ptr);
+		wire take = dirty[ptr] && !queued[ptr] && !full && !(host_send && host_i == ptr);
 		assign push = take;
 		assign push_d = { { {(8 - AW){1'b0}}, ptr }, pend_q };
 		assign set_hold = { 1'b0, mcu_a8 } < LIMIT && (dirty[mcu_a8[AW-1:0]] || queued[mcu_a8[AW-1:0]]);
@@ -177,22 +192,40 @@ generate
 		end
 	end
 	else begin : rtc_fifo
-		assign push = host_send && cnt != 4'd8; // a ninth write before a read is lost
+		assign push = host_send && !full; // a write into a full fifo is lost
 		assign push_d = { rtc_a, rtc_di };
 		assign set_hold = 1'b0;
 	end
 endgenerate
 
-always @(posedge clk) begin
-	if (push) begin
-		fifo[wp] <= push_d;
-		wp <= wp + 1'b1;
+// the head of the block RAM comes a clock after rp or the write: a pop is bytes of SPI apart
+generate
+	if (FIFO_AW > 3) begin : fifo_bram
+		kg_sdpram #(.DW(16), .AW(FIFO_AW)) u_fifo(
+			.clka(clk), .wea(push), .addra(wp), .dina(push_d),
+			.clkb(clk), .enb(1'b1), .addrb(rp), .doutb(head)
+		);
 	end
+	else begin : fifo_regs
+		reg [15:0] fifo [0:(1<<FIFO_AW)-1];
+		always @(posedge clk)
+			if (push)
+				fifo[wp] <= push_d;
+		assign head = fifo[rp];
+	end
+endgenerate
+
+always @(posedge clk) begin
+	if (push)
+		wp <= wp + 1'b1;
 	if (pop)
 		rp <= rp + 1'b1;
-	cnt <= cnt + (push ? 4'd1 : 4'd0) - (pop ? 4'd1 : 4'd0);
+	if (push && !pop)
+		cnt <= cnt + 1'b1;
+	else if (pop && !push)
+		cnt <= cnt - 1'b1;
 	if (get_cmd && rq && rq_m == 10'd1)
-		snap <= { 4'd0, cnt };
+		snap <= { 4'd0, cnt8 };
 end
 
 endmodule
