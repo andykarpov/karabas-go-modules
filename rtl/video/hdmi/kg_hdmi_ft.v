@@ -17,7 +17,9 @@ module kg_hdmi_ft #(
 	parameter integer CLKRATE = 28000000, // clk_ref, Hz
 	parameter [7:0] REF_MHZ = 8'd28,      // CLKRATE in MHz, as kg_freq_counter tells it
 	parameter integer INPUT_REG = 0,      // hdmi_tx: register rgb / syncs / de before the encoders
-	parameter integer OUTPUT_REG = 0      // hdmi_tx: register the TMDS words before the serializers
+	parameter integer OUTPUT_REG = 0,     // hdmi_tx: register the TMDS words before the serializers
+	parameter integer INVERT_ALL = 0,     // hdmi_tx: p and n of the four pairs are swapped at the socket (the Notebook)
+	parameter integer DVI_SHARE = 0       // hdmi_tx: DVI from the encoders of HDMI, about 170 LUT less
 ) (
 	input wire clk,       // FT_CLK: the FT812 video is taken on its falling edge, kg_hdmi_ft_pll measures it
 	input wire clk_ref,   // the clock of the core (CLKRATE)
@@ -175,7 +177,7 @@ always @(posedge p_clk_int) begin
 end
 
 // hdmi tx
-hdmi_tx #(.SAMPLE_FREQ(SAMPLERATE), .INPUT_REG(INPUT_REG), .OUTPUT_REG(OUTPUT_REG)) hdmi_tx(
+hdmi_tx #(.SAMPLE_FREQ(SAMPLERATE), .INPUT_REG(INPUT_REG), .OUTPUT_REG(OUTPUT_REG), .INVERT_ALL(INVERT_ALL), .DVI_SHARE(DVI_SHARE)) hdmi_tx(
 	.clk(p_clk_int),
 	.sclk(clk_hdmi),
 	.sclk_n(clk_hdmi_n),

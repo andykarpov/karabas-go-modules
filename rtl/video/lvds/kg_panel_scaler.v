@@ -4,8 +4,8 @@
 /*
  kg_panel_scaler.v
 
- The video of a core (640 x 480 or 800 x 600) as the full screen of a 1024 x 768 panel: 8 / 5 or 32 / 25,
- both exact, bilinear, 6 bits a colour with an ordered dither. No frame buffer: the frames of the panel are
+ The video of a core on a 1024 x 768 panel: 640 x 480 or 800 x 600 as the full screen (8 / 5 or 32 / 25, both exact),
+ 720 x 576 as 960 x 720 (4 / 3 by 5 / 4) in a black frame; bilinear, 6 bits a colour with an ordered dither. No frame buffer: the frames of the panel are
  locked to those of the core, with a ring of a few lines in block RAM.
 
  The panel (LTN097XL01-A01, karabas-sodimm-pcb docs/panel.md) has 772 .. 812 lines a frame at 100 MHz.
@@ -22,6 +22,9 @@
  For VESA modes, clk 100 MHz (sim/video/panel_ref.py checks the numbers):
    800 x 600, 40 MHz     T 2640    HTOT 2062  LINES 804  DELAY 6000  RING 2
    800 x 600, 40.91 MHz  T 2581.3  HTOT 2016  LINES 804  DELAY 5920  RING 2
+   720 x 576, 28.03 MHz  T 3196.5  HTOT 2557  LINES 800  DELAY 7570  RING 2 (the TS-Conf, 48.9 Hz: its 640 lines are
+                         just 800 of the panel. The full 768 lines would need 31 lines of the core in the ring: 288
+                         pairs of lines take 90 % of its frame, the panel has at most 95 % for its picture)
    640 x 480, 25 MHz     T 3200    HTOT 2074  LINES 810  DELAY 11000  RING 12 (its 525 lines would make 840 of
                          the panel: longer lines, and 18 lines of the core more in the ring)
 
@@ -41,7 +44,11 @@ module kg_panel_scaler #(
 	parameter M800_HTOT = 2062,
 	parameter M800_LINES = 804,
 	parameter M800_DELAY = 6000,
-	parameter M800_RING = 2
+	parameter M800_RING = 2,
+	parameter M720_HTOT = 2557,
+	parameter M720_LINES = 800,
+	parameter M720_DELAY = 7570,
+	parameter M720_RING = 0
 ) (
 	// the video of the core
 	input wire sclk,
@@ -78,12 +85,14 @@ function [5:0] to6(input [9:0] v, input [3:0] d);
 	end
 endfunction
 
-localparam [11:0] HTOT_640 = M640_HTOT - 1, HTOT_800 = M800_HTOT - 1, HTOT_0 = 2084 - 1;
-localparam [9:0] LINES_640 = M640_LINES - 1, LINES_800 = M800_LINES - 1, LINES_0 = 800 - 1;
-localparam [15:0] DELAY_640 = M640_DELAY, DELAY_800 = M800_DELAY;
-localparam [3:0] SLOT_640 = (M640_RING != 0) ? M640_RING - 1 : 0, SLOT_800 = (M800_RING != 0) ? M800_RING - 1 : 0;
-localparam [13:0] W_640 = 640, W_800 = 800;
-localparam [1:0] NONE = 2'd0, IS_640 = 2'd1, IS_800 = 2'd2;
+localparam [11:0] HTOT_640 = M640_HTOT - 1, HTOT_800 = M800_HTOT - 1, HTOT_720 = M720_HTOT - 1, HTOT_0 = 2084 - 1;
+localparam [9:0] LINES_640 = M640_LINES - 1, LINES_800 = M800_LINES - 1, LINES_720 = M720_LINES - 1, LINES_0 = 800 - 1;
+localparam [15:0] DELAY_640 = M640_DELAY, DELAY_800 = M800_DELAY, DELAY_720 = M720_DELAY;
+localparam [3:0] SLOT_640 = (M640_RING != 0) ? M640_RING - 1 : 0, SLOT_800 = (M800_RING != 0) ? M800_RING - 1 : 0, SLOT_720 = (M720_RING != 0) ? M720_RING - 1 : 0;
+localparam [13:0] W_640 = 640, W_800 = 800, W_720 = 720;
+localparam [1:0] NONE = 2'd0, IS_640 = 2'd1, IS_800 = 2'd2, IS_720 = 2'd3;
+localparam HAS_720 = M720_RING != 0, ONLY_720 = HAS_720 && M640_RING == 0 && M800_RING == 0; // constants: less logic
+localparam [11:0] X0_720 = 12'd32;         // the picture 960 x 720: its left edge; the 24 lines above it end the frame
 
 // ------------------------------------------------------------------ the core: into the ring (sclk)
 
@@ -92,14 +101,18 @@ reg in_de = 1'b0;
 reg [10:0] in_x = 11'd0;                   // the pixel in in_rgb, after the line its last one
 reg [9:0] in_y = 10'd0;                    // the line, after the frame the number of lines
 reg [11:0] gap = 12'd0;                    // clocks without de
-reg w640 = 1'b0, w800 = 1'b0;              // the width of the last line
+reg w640 = 1'b0, w800 = 1'b0, w720 = 1'b0;              // the width of the last line
 reg [1:0] seen = NONE;                     // the mode of the last frame
 reg [1:0] mode_w = NONE;                   // of the last two: it changes only between the frames
 reg frame_t = 1'b0;                        // toggles at the first pixel of a frame of a mode in use
 
 wire [1:0] seen_n = (w640 && in_y == 10'd480 && M640_RING != 0) ? IS_640 :
-	(w800 && in_y == 10'd600 && M800_RING != 0) ? IS_800 : NONE;
+	(w800 && in_y == 10'd600 && M800_RING != 0) ? IS_800 :
+	(w720 && in_y == 10'd576 && HAS_720) ? IS_720 : NONE;
 wire w_800 = mode_w == IS_800;
+wire w_720 = ONLY_720 || (HAS_720 && mode_w == IS_720);
+wire [3:0] w_last = w_720 ? SLOT_720 : w_800 ? SLOT_800 : SLOT_640;
+wire [13:0] w_width = w_720 ? W_720 : w_800 ? W_800 : W_640;
 reg [3:0] w_slot = 4'd0;
 reg [13:0] w_base = 14'd0;
 
@@ -113,9 +126,10 @@ always @(posedge sclk) begin
 		in_y <= in_y + 10'd1;
 		w640 <= in_x == 11'd639;
 		w800 <= in_x == 11'd799;
+		w720 <= in_x == 11'd719;
 		if (in_y[0]) begin                 // the next two lines
-			w_slot <= (w_slot == (w_800 ? SLOT_800 : SLOT_640)) ? 4'd0 : w_slot + 4'd1;
-			w_base <= (w_slot == (w_800 ? SLOT_800 : SLOT_640)) ? 14'd0 : w_base + (w_800 ? W_800 : W_640);
+			w_slot <= (w_slot == w_last) ? 4'd0 : w_slot + 4'd1;
+			w_base <= (w_slot == w_last) ? 14'd0 : w_base + w_width;
 		end
 	end
 
@@ -170,7 +184,7 @@ always @(posedge clk) begin
 	go <= 1'b0;
 	if (frame_s != frame_p) begin
 		wait_on <= 1'b1;
-		wait_n <= (mode_s == IS_800) ? DELAY_800 : DELAY_640;
+		wait_n <= (ONLY_720 || (HAS_720 && mode_s == IS_720)) ? DELAY_720 : (mode_s == IS_800) ? DELAY_800 : DELAY_640;
 	end
 	else if (wait_on) begin
 		wait_n <= wait_n - 16'd1;
@@ -185,8 +199,9 @@ reg [1:0] mode = NONE;                     // NONE: black frames of the nominal 
 reg [11:0] h = 12'd0;
 reg [9:0] v = 10'd0;
 reg [12:0] over = 13'd0;                   // clocks after the last line of a locked frame
-wire [11:0] h_last = (mode == IS_800) ? HTOT_800 : (mode == IS_640) ? HTOT_640 : HTOT_0;
-wire [9:0] v_last = (mode == IS_800) ? LINES_800 : (mode == IS_640) ? LINES_640 : LINES_0;
+wire is_720 = HAS_720 && mode == IS_720;
+wire [11:0] h_last = is_720 ? HTOT_720 : (mode == IS_800) ? HTOT_800 : (mode == IS_640) ? HTOT_640 : HTOT_0;
+wire [9:0] v_last = is_720 ? LINES_720 : (mode == IS_800) ? LINES_800 : (mode == IS_640) ? LINES_640 : LINES_0;
 always @(posedge clk) begin
 	if (go) begin
 		mode <= mode_s;
@@ -213,24 +228,28 @@ assign locked = mode != NONE;
 
 // ------------------------------------------------------------------ the lines of the ring for a line of the panel
 
-// top = line * 32 / 25 or 8 / 5: the line of the core l_n and l_f / 32 of the way to the next one. The even one of the two
+// top = line * 25 / 32, 5 / 8 or 4 / 5 (26 25 26 25 26 of 32): the line of the core l_n and l_f / 32 of the way to the next one. The even one of the two
 // is at base_e in its bank, the odd one at base_o.
 wire m800 = mode == IS_800;
-wire [4:0] step = m800 ? 5'd25 : 5'd20;    // 32nds
-wire [13:0] r_width = m800 ? W_800 : W_640;
-wire [3:0] r_slot = m800 ? SLOT_800 : SLOT_640;
-wire [9:0] l_max = m800 ? 10'd599 : 10'd479;
+wire m720 = ONLY_720 || is_720;
+reg [2:0] l_five = 3'd0;                   // 0 .. 4: the line of the five of 4 / 5
+wire [4:0] step = m720 ? 5'd24 : m800 ? 5'd25 : 5'd20; // 32nds, of the pixels
+wire [4:0] l_inc = m720 ? { 4'b1100, 1'b1 } + { 4'd0, ~l_five[0] } : step; // of the lines
+wire [13:0] r_width = m720 ? W_720 : m800 ? W_800 : W_640;
+wire [3:0] r_slot = m720 ? SLOT_720 : m800 ? SLOT_800 : SLOT_640;
+wire [9:0] l_max = m720 ? 10'd575 : m800 ? 10'd599 : 10'd479;
 reg [9:0] l_n = 10'd0;
 reg [4:0] l_f = 5'd0;
 reg [3:0] slot_e = 4'd0, slot_o = 4'd0;
 reg [13:0] base_e = 14'd0, base_o = 14'd0;
-wire [5:0] l_sum = { 1'b0, l_f } + { 1'b0, step };
+wire [5:0] l_sum = { 1'b0, l_f } + { 1'b0, l_inc };
 reg l_step = 1'b0;
 always @(posedge clk) begin
 	l_step <= h == 12'd1100;               // in the blank part
 	if (go) begin
 		l_n <= 10'd0;
 		l_f <= 5'd0;
+		l_five <= 3'd0;
 		slot_e <= 4'd0;
 		slot_o <= 4'd0;
 		base_e <= 14'd0;
@@ -238,6 +257,7 @@ always @(posedge clk) begin
 	end
 	else if (l_step) begin
 		l_f <= l_sum[4:0];
+		l_five <= l_five[2] ? 3'd0 : l_five + 3'd1;
 		if (l_sum[5]) begin
 			l_n <= l_n + 10'd1;
 			if (l_n[0]) begin              // the odd line is done
@@ -255,7 +275,7 @@ wire [4:0] fv = (l_n == l_max) ? 5'd0 : l_f; // no line after the last one
 
 // ------------------------------------------------------------------ the pixels (clk)
 
-// h 0 reads pixel 0 of the core; h n + 1 is pixel n of the panel, p_f / 32 of the way from p_n to p_n + 1 of the core:
+// h 0 (720 x 576: X0_720, all of the below that much later) reads pixel 0 of the core; h n + 1 is pixel n of the panel, p_f / 32 of the way from p_n to p_n + 1 of the core:
 // p_n + 1 is read, p_n is the one read before. The registers of h: 1 ra0, 2 ra_*, 3 the block RAM, 4 a b, 5 d, 6 m,
 // 7 col, 8 c_q p_q, 9 dh, 10 mh, 11 x, 12 rgb. The line (l_n, fv, v) changes long after the last of them.
 localparam LAT = 12;
@@ -269,7 +289,7 @@ reg [44:0] fh_z = 45'd0;                   // [5 * n - 5 +: 5]: with register n
 reg [LAT-1:1] de_z = 0, hs_z = 0, vs_z = 0; // [n]: with register n
 reg [2*LAT-3:0] hx_z = 0;                  // [2 * n - 2 +: 2]: with register n
 always @(posedge clk) begin
-	if (h == 12'd0) begin
+	if (h == (m720 ? X0_720 : 12'd0)) begin
 		p_n <= 11'd0;
 		p_f <= 5'd0;
 		p_new <= 1'b1;
@@ -282,12 +302,12 @@ always @(posedge clk) begin
 		ra0 <= p_n + 11'd1;
 	end
 	new_z <= { new_z[6:1], p_new };
-	fh_z <= { fh_z[39:0], (p_n == (m800 ? 11'd799 : 11'd639)) ? 5'd0 : p_f };   // no pixel after the last one
+	fh_z <= { fh_z[39:0], (p_n == (m720 ? 11'd719 : m800 ? 11'd799 : 11'd639)) ? 5'd0 : p_f };   // no pixel after the last one
 	ra_e <= base_e + { 3'd0, ra0 };
 	ra_o <= base_o + { 3'd0, ra0 };
-	de_z <= { de_z[LAT-2:1], h >= 12'd1 && h <= 12'd1024 && v < 10'd768 };
+	de_z <= { de_z[LAT-2:1], h >= 12'd1 && h <= 12'd1024 && (m720 ? (v < 10'd744 || v >= 10'd776) : v < 10'd768) };
 	hs_z <= { hs_z[LAT-2:1], h >= 12'd1048 && h < 12'd1184 };
-	vs_z <= { vs_z[LAT-2:1], v >= 10'd770 && v < 10'd776 };
+	vs_z <= { vs_z[LAT-2:1], m720 ? (v >= 10'd746 && v < 10'd752) : (v >= 10'd770 && v < 10'd776) };
 	hx_z <= { hx_z[2*LAT-5:0], h[1:0] };
 end
 
@@ -303,37 +323,53 @@ generate for (c = 0; c < 3; c = c + 1) begin : g_c
 		assign e10 = { q_e[6*c +: 6], q_e[6*c+2 +: 4] };
 		assign o10 = { q_o[6*c +: 6], q_o[6*c+2 +: 4] };
 	end
-	// between the two lines
-	reg [9:0] a = 10'd0, b = 10'd0, a1 = 10'd0, a2 = 10'd0, col = 10'd0;
-	reg signed [10:0] d = 11'sd0;
-	reg signed [16:0] m = 17'sd0;
-	wire signed [16:0] s = m + 17'sd16;
-	// between the two pixels
-	reg [9:0] c_q = 10'd0, p_q = 10'd0, p1 = 10'd0, p2 = 10'd0, x = 10'd0;
-	reg signed [10:0] dh = 11'sd0;
-	reg signed [16:0] mh = 17'sd0;
-	wire signed [16:0] sh = mh + 17'sd16;
+	// between the two lines, then between the two pixels: a + ((b - a) * f + 16) / 32, each in one DSP48A1 (the
+	// subtraction in its pre-adder, the sum with C in its post-adder): registers 4 a b, 5 d, 6 m, 7 col
+	reg [9:0] a = 10'd0, b = 10'd0, a1 = 10'd0, a2 = 10'd0;
+	reg signed [17:0] d = 18'sd0;
+	reg signed [35:0] m = 36'sd0;
+	reg signed [47:0] col_p = 48'sd0;
+	wire [9:0] col = col_p[14:5];
+	// 8 c_q p_q, 9 dh, 10 mh, 11 x
+	reg [9:0] c_q = 10'd0, p_q = 10'd0, p1 = 10'd0, p2 = 10'd0;
+	reg signed [17:0] dh = 18'sd0;
+	reg signed [35:0] mh = 36'sd0;
+	reg signed [47:0] x_p = 48'sd0;
+	wire [9:0] x = x_p[14:5];
 	always @(posedge clk) begin
 		a <= l_n[0] ? o10 : e10;
 		b <= l_n[0] ? e10 : o10;
-		d <= $signed({ 1'b0, b }) - $signed({ 1'b0, a });
+		d <= $signed({ 8'd0, b }) - $signed({ 8'd0, a });
 		a1 <= a;
-		m <= d * $signed({ 1'b0, fv });
+		m <= d * $signed({ 13'd0, fv });
 		a2 <= a1;
-		col <= a2 + s[14:5];
+		col_p <= $signed({ {12{m[35]}}, m }) + $signed({ 33'd0, a2, 5'd16 });
 		c_q <= col;
 		if (new_z[7]) p_q <= c_q;
-		dh <= $signed({ 1'b0, c_q }) - $signed({ 1'b0, p_q });
+		dh <= $signed({ 8'd0, c_q }) - $signed({ 8'd0, p_q });
 		p1 <= p_q;
-		mh <= dh * $signed({ 1'b0, fh_z[40 +: 5] });
+		mh <= dh * $signed({ 13'd0, fh_z[40 +: 5] });
 		p2 <= p1;
-		x <= p2 + sh[14:5];
+		x_p <= $signed({ {12{mh[35]}}, mh }) + $signed({ 33'd0, p2, 5'd16 });
 	end
 	assign px[10*c +: 10] = x;
 end endgenerate
 
 wire [3:0] od = bayer(hx_z[2*LAT-4 +: 2], v[1:0]);
-wire shown = de_z[LAT-1] && mode != NONE;
+// 720 x 576: the lines of the frame are 720 of the picture, 24 black, the blank part with vs, 24 black (the lines 776 ..
+// 799; the last one waits for the core as in the other modes)
+wire pic;
+generate
+	if (HAS_720) begin : g_pic
+		reg [LAT-1:1] pic_z = 0;
+		always @(posedge clk) pic_z <= { pic_z[LAT-2:1], !m720 || (h > X0_720 && h <= X0_720 + 12'd960 && v < 10'd720) };
+		assign pic = pic_z[LAT-1];
+	end
+	else begin : g_all
+		assign pic = 1'b1;
+	end
+endgenerate
+wire shown = de_z[LAT-1] && pic && mode != NONE;
 always @(posedge clk) begin
 	rgb <= shown ? { to6(px[29:20], od), to6(px[19:10], od), to6(px[9:0], od) } : 18'd0;
 	de <= de_z[LAT-1];

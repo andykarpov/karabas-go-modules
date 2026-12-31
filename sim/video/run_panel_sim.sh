@@ -15,6 +15,7 @@ R="python3 $M/sim/video/panel_ref.py"
 $R numbers
 $R test 640 480 p640.hex
 $R test 800 600 p800.hex
+$R test 720 576 p720.hex
 SRC="$M/sim/video/tb_panel_scaler.v $M/rtl/video/lvds/kg_panel_scaler.v $M/rtl/mem/kg_sdpram.v $M/rtl/ctl/kg_sync.v"
 run() {   # name, mode, W, H, bits, parameters
 	verilator --binary --timing -O3 -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD --top-module tb_panel_scaler --Mdir vl_$1 \
@@ -27,6 +28,9 @@ run() {   # name, mode, W, H, bits, parameters
 run menu800 1 800 600 8 "-GBANK_AW=13"
 run menu640 0 640 480 8 "-GBANK_AW=13"
 run boardtest 2 800 600 6 "-GBANK_AW=11 -GHTOT8=2016 -GDELAY8=5920 -GRING6=0"
+run tsconf 3 720 576 6 "-GBANK_AW=11 -GRING6=0 -GRING8=0 -GRING7=2"
+run all720 3 720 576 8 "-GBANK_AW=13 -GRING7=2"     # with the other two modes in the module
+run all800 1 800 600 8 "-GBANK_AW=13 -GRING7=2"
 
 U=${XILINX_UNISIMS:-/opt/Xilinx/14.7/ISE_DS/ISE/verilog/src}
 if [ -f "$U/unisims/OSERDES2.v" ]; then

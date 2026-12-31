@@ -32,6 +32,7 @@ entity signaling is
 		ide   : in std_logic;
 
 		audio_en     : in std_logic;		-- audio enable
+		hdmi_on      : in std_logic := '1';	-- karabas: 0: DVI, only the video and the syncs (DVI_SHARE of hdmi_tx)
 		audio_l      : in std_logic_vector(23 downto 0);	-- left channel
 		audio_r      : in std_logic_vector(23 downto 0);	-- right channel
 		audio_clk    : in std_logic;		-- sample clock
@@ -191,8 +192,11 @@ begin
 			island_trig <= '0';
 			infoframe_en <= '0';
 			if dly.de = '0' then
+				-- karabas: hdmi_on
 				-- default: only output vsync & hsync
-				if enc_busy = '1' then
+				if hdmi_on = '0' then
+					packet0 <= '0';
+				elsif enc_busy = '1' then
 					-- data island mode
 					if enc_preamble = '1' then
 						-- preamble for data island period

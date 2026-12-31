@@ -5,7 +5,8 @@
  blanking, random pixels, audio samples at 48 kHz; DVI (audio_en = 0) for the first frame, then HDMI
  with its data islands. The serial outputs (ODDR2 / OBUFDS models below) are taken on both edges of the
  serial clock: every data channel of OUTPUT_REG = 1 must be the one of OUTPUT_REG = 0 one pixel (10 bits)
- later, the clock channel the same. With -DINVERT the second has INVERT_ALL = 1 too: all four inverted.
+ later, the clock channel the same. With -DINVERT the second has INVERT_ALL = 1 too: all four inverted. With -DSHARE
+ it has DVI_SHARE = 1 (and OUTPUT_REG = 0): the DVI bits 12 pixels later, the HDMI bits the same.
 */
 module tb_hdmi_tx_outreg;
 
@@ -57,18 +58,24 @@ end
 always @(posedge clk) audio_en <= (frame >= 1);
 
 // the serial bits on both edges; u1 against u0 ten bits before
-reg [3:0] h [0:15];                     // the history of u0: {clk, d2, d1, d0}
+reg [3:0] h [0:127];                     // the history of u0: {clk, d2, d1, d0}
+integer since = 0;                      // bits after the change of audio_en
+reg en_d = 1'b0;
 integer n = 0, i, errors = 0, checked = 0, ones = 0;
 task take;
 	begin
-		for (i = 15; i > 0; i = i - 1) h[i] = h[i - 1];
+		for (i = 127; i > 0; i = i - 1) h[i] = h[i - 1];
 		h[0] = {c0p, d0p};
 		n = n + 1;
+		since = (audio_en != en_d) ? 0 : since + 1;
+		en_d = audio_en;
 		if (n > 400 && !reset) begin
 			checked = checked + 1;
 			if (d0p != 3'b000) ones = ones + 1;
 `ifdef INVERT
 			if ({c1p, d1p} !== ~{h[0][3], h[10][2:0]}) begin
+`elsif SHARE
+			if (since > 400 && {c1p, d1p} !== {h[0][3], audio_en ? h[0][2:0] : h[120][2:0]}) begin
 `else
 			if ({c1p, d1p} !== {h[0][3], h[10][2:0]}) begin
 `endif
@@ -84,7 +91,7 @@ always @(posedge sclk) #1.5 take;
 always @(negedge sclk) #1.5 take;
 
 initial begin
-	for (i = 0; i < 16; i = i + 1) h[i] = 4'd0;
+	for (i = 0; i < 128; i = i + 1) h[i] = 4'd0;
 	#203 reset = 1'b0;
 	wait (frame == 3);
 	if (ones == 0) begin errors = errors + 1; $display("tb_hdmi_tx_outreg: the data channels never changed"); end

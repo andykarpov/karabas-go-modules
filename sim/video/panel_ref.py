@@ -10,12 +10,19 @@ panel_ref.py topng out.txt out.png            the last frame as a PNG (Pillow)
 import random
 import sys
 
+# the picture on the panel by the width of the core: x, y, width, height, the 32nds of a pixel and of the lines
+PLACE = {
+    640: (0, 0, 1024, 768, 20, [20]),
+    800: (0, 0, 1024, 768, 25, [25]),
+    720: (32, 24, 960, 720, 24, [26, 25, 26, 25, 26]),
+}
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 # name, pixel clock MHz, line, visible, lines, visible, HTOT, LINES, DELAY, RING, BANK_AW
 MODES = [
     ("menu 800x600", 40.0, 1056, 800, 628, 600, 2062, 804, 6000, 2, 11),
     ("boardtest 800x600", 450 / 11, 1056, 800, 628, 600, 2016, 804, 5920, 2, 11),
     ("menu 640x480", 25.0, 800, 640, 525, 480, 2074, 810, 11000, 12, 13),
+    ("tsconf 720x576", 925 / 33, 896, 720, 640, 576, 2557, 800, 7570, 2, 11),
 ]
 
 
@@ -27,12 +34,13 @@ def numbers():
         total = t * vt
         rest = total - htot * lines
         early = late = 1e9
-        for y in range(768):
-            n = y * h // 768
+        x0, _, pw, ph, _, _ = PLACE[w]
+        for y in range(ph):
+            n = y * h // ph
             start = delay + y * htot                       # clocks after pixel 0 of line 0 of the core
             nxt = min(n + 1, h - 1)
-            early = min(early, start + 1024 - (nxt * t + vis))  # the next line is written before it is read
-            early = min(early, start - nxt * t)
+            early = min(early, start + x0 + pw - (nxt * t + vis))  # the next line is written before it is read
+            early = min(early, start + x0 - nxt * t)
             late = min(late, (n + 2 * ring) * t - start)   # and this one is not written over yet
         ok = 772 <= lines <= 812 and 0 <= rest < htot and early > 200 and late > 200 and ring * w <= 1 << aw
         bad += not ok
@@ -52,24 +60,28 @@ def model(px, w, h, bits):
     else:
         src = [[[(lambda q: (q << 4) | (q >> 2))(to6(c << 2, BAYER[y & 3][x & 3])) for c in p]
                 for x, p in enumerate(row)] for y, row in enumerate(px)]
-    step = 25 if w == 800 else 20
-    out = []
-    for y in range(768):
-        n, f = divmod(y * step, 32)
+    x0, y0, pw, ph, step, steps = PLACE[w]
+    out = [0] * (1024 * y0)
+    pos = 0
+    for y in range(ph):
+        n, f = divmod(pos, 32)
+        pos += steps[y % len(steps)]
         if n >= h - 1:
             n, f = h - 1, 0
         a = src[n]
         b = src[min(n + 1, h - 1)]
         col = [[a[x][c] + (((b[x][c] - a[x][c]) * f + 16) >> 5) for c in range(3)] for x in range(w)]
-        for x in range(1024):
+        out += [0] * x0
+        for x in range(pw):
             m, g = divmod(x * step, 32)
             if m >= w - 1:
                 m, g = w - 1, 0
             p, q = col[m], col[min(m + 1, w - 1)]
-            d = BAYER[y & 3][(x + 1) & 3]
+            d = BAYER[y & 3][(x0 + x + 1) & 3]
             v = [to6(p[c] + (((q[c] - p[c]) * g + 16) >> 5), d) for c in range(3)]
             out.append(v[0] << 12 | v[1] << 6 | v[2])
-    return out
+        out += [0] * (1024 - x0 - pw)
+    return out + [0] * (1024 * (768 - y0 - ph))
 
 
 def test_picture(w, h):
