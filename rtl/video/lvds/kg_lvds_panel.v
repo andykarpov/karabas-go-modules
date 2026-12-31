@@ -24,6 +24,10 @@ module kg_lvds_panel #(
 	parameter M800_LINES = 804,
 	parameter M800_DELAY = 6000,
 	parameter M800_RING = 2,
+	parameter M720_HTOT = 2557,
+	parameter M720_LINES = 800,
+	parameter M720_DELAY = 7570,
+	parameter M720_RING = 0,
 	parameter [7:0] ORDER = 8'b11_10_01_00,
 	parameter [3:0] INVERT = 4'b0000
 ) (
@@ -65,7 +69,8 @@ wire hs, vs, de;
 kg_panel_scaler #(
 	.BITS(BITS), .BANK_AW(BANK_AW),
 	.M640_HTOT(M640_HTOT), .M640_LINES(M640_LINES), .M640_DELAY(M640_DELAY), .M640_RING(M640_RING),
-	.M800_HTOT(M800_HTOT), .M800_LINES(M800_LINES), .M800_DELAY(M800_DELAY), .M800_RING(M800_RING)
+	.M800_HTOT(M800_HTOT), .M800_LINES(M800_LINES), .M800_DELAY(M800_DELAY), .M800_RING(M800_RING),
+	.M720_HTOT(M720_HTOT), .M720_LINES(M720_LINES), .M720_DELAY(M720_DELAY), .M720_RING(M720_RING)
 ) scaler (
 	.sclk(sclk), .s_rgb(s_rgb), .s_de(s_de),
 	.clk(clk), .rgb(rgb), .hs(hs), .vs(vs), .de(de), .locked(locked)

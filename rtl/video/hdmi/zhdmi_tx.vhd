@@ -44,7 +44,11 @@ entity hdmi_tx is
 		ISLAND_REG : integer range 0 to 1 := 0;
 		-- karabas: 1: p and n are swapped on all four pairs (the HDMI socket of the Karabas Notebook):
 		-- INVERTED_TX "1111" as an integer, so that Verilog can set it.
-		INVERT_ALL : integer range 0 to 1 := 0
+		INVERT_ALL : integer range 0 to 1 := 0;
+		-- karabas: 1: DVI (audio_en 0) from the encoders of HDMI, without the preambles, guard bands and data
+		-- islands, instead of three encoders of its own: about 170 LUT less. The DVI picture is the same bit for bit,
+		-- 12 pixels later (as HDMI is).
+		DVI_SHARE : integer range 0 to 1 := 0
 	);
 	port (
 		clk      : in std_logic;	-- pixel clock
@@ -94,6 +98,8 @@ architecture rtl of hdmi_tx is
 	signal sae  : std_logic;
 	signal vgb  : std_logic;
 	signal dgb  : std_logic;
+	signal hdmi_sel : std_logic;   -- the words of the HDMI encoders
+	signal hdmi_on  : std_logic;   -- they have the parts that DVI has not
 
 	-- the inputs, registered or not (INPUT_REG)
 	signal rgb_i   : std_logic_vector(23 downto 0);
@@ -127,9 +133,11 @@ begin
 	end generate;
 	clk_d <= "1111100000" xor inv_word(3);
 	
-	tmds_div_mux_d(0) <= tmds_d(0) when audio_en = '1' else dvi_i(0);
-	tmds_div_mux_d(1) <= tmds_d(1) when audio_en = '1' else dvi_i(1);
-	tmds_div_mux_d(2) <= tmds_d(2) when audio_en = '1' else dvi_i(2);
+	hdmi_sel <= '1' when audio_en = '1' or DVI_SHARE = 1 else '0';
+	hdmi_on <= '1' when audio_en = '1' or DVI_SHARE = 0 else '0';
+	tmds_div_mux_d(0) <= tmds_d(0) when hdmi_sel = '1' else dvi_i(0);
+	tmds_div_mux_d(1) <= tmds_d(1) when hdmi_sel = '1' else dvi_i(1);
+	tmds_div_mux_d(2) <= tmds_d(2) when hdmi_sel = '1' else dvi_i(2);
 
 	out_reg: if OUTPUT_REG = 1 generate
 		process(clk)
@@ -143,6 +151,7 @@ begin
 		ser_d <= tmds_div_mux_d;
 	end generate;
 
+	dvi_own: if DVI_SHARE = 0 generate
 	dvi: entity work.dvi port map(
 		CLK	=> clk,
 		RESET	=> reset,
@@ -154,6 +163,10 @@ begin
 		ENC_GREEN => dvi_d(1),
 		ENC_BLUE	=> dvi_d(0)
 	);
+	end generate;
+	dvi_shared: if DVI_SHARE = 1 generate
+		dvi_d <= (others => (others => '0'));
+	end generate;
 
 	signaler: entity work.signaling generic map (
 			SAMPLE_FREQ => SAMPLE_FREQ,
@@ -167,6 +180,7 @@ begin
 			hsync => hsync_i,
 			ide => de_i,
 			audio_en => audio_en,
+			hdmi_on => hdmi_on,
 			audio_l => audio_l,
 			audio_r => audio_r,
 			audio_clk => audio_clk,

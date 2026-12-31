@@ -1,6 +1,6 @@
 `timescale 1ns / 1ps
 // kg_panel_scaler: a picture (+pic, hex) in a VESA mode (+mode 0: 640 x 480 at 25 MHz, 1: 800 x 600 at 40 MHz, 2: 800 x 600
-// at 40.91 MHz), +frames locked frames of the panel into +out; the timing of the panel: 1024 pixels a line, 768 lines,
+// at 40.91 MHz, 3: 720 x 576 of the TS-Conf at 28.03 MHz), +frames locked frames of the panel into +out; the timing of the panel: 1024 pixels a line, 768 lines,
 // 772 .. 812 lines a frame, no line shorter than HTOT. Then the core stops: black frames go on.
 module tb_panel_scaler;
 
@@ -9,6 +9,8 @@ parameter BANK_AW = 13;
 parameter HTOT8 = 2062;
 parameter DELAY8 = 6000;
 parameter RING6 = 12;
+parameter RING8 = 2;
+parameter RING7 = 0;
 
 integer mode, nframes, f, errors;
 reg [8*200-1:0] pic, outname;
@@ -35,7 +37,7 @@ end
 
 wire [17:0] rgb;
 wire hs, vs, de, locked;
-kg_panel_scaler #(.BITS(BITS), .BANK_AW(BANK_AW), .M640_RING(RING6), .M800_HTOT(HTOT8), .M800_DELAY(DELAY8)) dut (
+kg_panel_scaler #(.BITS(BITS), .BANK_AW(BANK_AW), .M640_RING(RING6), .M800_HTOT(HTOT8), .M800_DELAY(DELAY8), .M800_RING(RING8), .M720_RING(RING7)) dut (
 	.sclk(sclk), .s_rgb(s_rgb), .s_de(s_de), .clk(clk), .rgb(rgb), .hs(hs), .vs(vs), .de(de), .locked(locked));
 
 // the frames: from vs to vs
@@ -87,9 +89,9 @@ initial begin
 	if (!$value$plusargs("frames=%d", nframes)) nframes = 2;
 	if (!$value$plusargs("pic=%s", pic)) pic = "pic.hex";
 	if (!$value$plusargs("out=%s", outname)) outname = "out.txt";
-	half = (mode == 0) ? 20.0 : (mode == 1) ? 12.5 : 12.2222;
-	HV = (mode == 0) ? 640 : 800;  HT = (mode == 0) ? 800 : 1056;
-	VV = (mode == 0) ? 480 : 600;  VT = (mode == 0) ? 525 : 628;
+	half = (mode == 0) ? 20.0 : (mode == 1) ? 12.5 : (mode == 2) ? 12.2222 : 17.8378;
+	HV = (mode == 0) ? 640 : (mode == 3) ? 720 : 800;  HT = (mode == 0) ? 800 : (mode == 3) ? 896 : 1056;
+	VV = (mode == 0) ? 480 : (mode == 3) ? 576 : 600;  VT = (mode == 0) ? 525 : (mode == 3) ? 640 : 628;
 	$readmemh(pic, mem, 0, HV * VV - 1);
 	f = $fopen(outname, "w");
 	#250000000 $display("ERROR: timeout"); $display("tb_panel_scaler: 1 errors"); $finish;

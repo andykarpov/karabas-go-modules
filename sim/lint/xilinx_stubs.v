@@ -179,7 +179,8 @@ module hdmi_tx #(
 	parameter INPUT_REG = 0,
 	parameter OUTPUT_REG = 0,
 	parameter ISLAND_REG = 0,
-	parameter INVERT_ALL = 0
+	parameter INVERT_ALL = 0,
+	parameter DVI_SHARE = 0
 ) (
 	input wire clk,
 	input wire sclk,

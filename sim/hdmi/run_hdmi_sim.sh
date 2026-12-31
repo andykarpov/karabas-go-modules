@@ -8,7 +8,8 @@
 # - tb_hdmi_tx_outreg: hdmi_tx with OUTPUT_REG = 1 against OUTPUT_REG = 0, the serial outputs one pixel
 #   later; hdmi_tx as ghdl --synth netlists (dvi.vhd is VHDL-2008 and zhdmi_packet_gen.vhd VHDL-93,
 #   so the copy of zhdmi_tx.vhd takes dvi as a component and dvi is a netlist of its own);
-#   the same against INVERT_ALL = 1: every serial bit inverted, in DVI and in HDMI.
+#   the same against INVERT_ALL = 1: every serial bit inverted, in DVI and in HDMI; and against DVI_SHARE = 1: the
+#   same bits in HDMI, in DVI the same 12 pixels later.
 # Each prints "<tb>: 0 errors".
 set -e
 cd "$(dirname "$0")"
@@ -69,14 +70,14 @@ assert n1 == 1 and n2 == 1, "zhdmi_tx.vhd changed: update run_hdmi_sim.sh"
 open(sys.argv[2], "w").write(s)
 PY
 ghdl -a --std=93c --workdir=w93 --work=unisim "$M/sim/lint/unisim_stubs.vhd"
-for V in "0 0" "1 0" "1 1"; do
-	set -- $V; R=$1; I=$2; [ "$I" = 1 ] && N=inv || N=or$R
-	ghdl --synth --std=93c --ieee=synopsys --workdir=w93 -Pw93 --out=verilog -gSAMPLE_FREQ=48000 -gOUTPUT_REG=$R -gINVERT_ALL=$I \
+for V in "0 0 0 or0" "1 0 0 or1" "1 1 0 inv" "0 0 1 shr"; do
+	set -- $V; R=$1; I=$2; D=$3; N=$4
+	ghdl --synth --std=93c --ieee=synopsys --workdir=w93 -Pw93 --out=verilog -gSAMPLE_FREQ=48000 -gOUTPUT_REG=$R -gINVERT_ALL=$I -gDVI_SHARE=$D \
 		"$H/zhdmi_tmds_encoder.vhd" "$H/zhdmi_tmds_serializer_spartan6.vhd" "$H/zhdmi_audio_packetizer.vhd" \
 		"$H/zhdmi_island_encoder.vhd" "$H/zhdmi_packet_gen.vhd" "$H/zhdmi_signaling.vhd" zhdmi_tx_sim.vhd \
 		-e hdmi_tx > hdmi_tx_$N.v 2> ghdl_$N.log || { cat ghdl_$N.log; exit 1; }
 done
-python3 - hdmi_tx_or1.v hdmi_tx_inv.v <<'PY'
+python3 - hdmi_tx_or1.v hdmi_tx_inv.v hdmi_tx_shr.v <<'PY'
 import re, sys
 for f in sys.argv[1:]:
 	s = open(f).read()
@@ -94,3 +95,7 @@ iverilog -g2005 -DINVERT -o tb_hdmi_tx_invert.vvp "$M/sim/hdmi/tb_hdmi_tx_outreg
 	2> iverilog_inv.log || { cat iverilog_inv.log; exit 1; }
 vvp -n tb_hdmi_tx_invert.vvp > tb_hdmi_tx_invert.log
 result tb_hdmi_tx_outreg tb_hdmi_tx_invert
+iverilog -g2005 -DSHARE -o tb_hdmi_tx_share.vvp "$M/sim/hdmi/tb_hdmi_tx_outreg.v" hdmi_tx_or0.v hdmi_tx_shr.v dvi_vhdl.v \
+	2> iverilog_shr.log || { cat iverilog_shr.log; exit 1; }
+vvp -n tb_hdmi_tx_share.vvp > tb_hdmi_tx_share.log
+result tb_hdmi_tx_outreg tb_hdmi_tx_share
